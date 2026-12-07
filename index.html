@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Galleon Autoclave — G0924</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <div class="hud-left">
+      <span class="gid">G0924</span>
+      <h1>Galleon Autoclave</h1>
+      <span class="genre">Physics · Medium</span>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="label">Chambers</span><span id="chambers" class="value">0 / 3</span></div>
+      <div class="stat"><span class="label">Pressure</span><span id="pressure" class="value">45</span></div>
+      <div class="stat"><span class="label">Time</span><span id="clock" class="value">150s</span></div>
+    </div>
+  </header>
+
+  <div class="stage-wrap">
+    <canvas id="stage" aria-label="Galleon autoclave rig"></canvas>
+    <div id="overlay" class="overlay">
+      <div class="panel">
+        <h2 id="overlay-title">Galleon Autoclave</h2>
+        <p id="overlay-body">
+          Four steam valves wrap the rigging-ballast autoclave. Cycle them to hold
+          pressure in the green band long enough to sterilise each sealed chamber.<br />
+          Too high and the shell bursts; too low and nothing sterilises.
+        </p>
+        <button id="overlay-btn" type="button">Light the boiler</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="console">
+    <div class="valve-legend" id="legend"></div>
+    <div class="state">
+      <h2>Chamber load</h2>
+      <p id="status">Boiler cold. Open the main feed to build pressure.</p>
+    </div>
+  </footer>
+</div>
+<script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,479 @@
+/* Galleon Autoclave — G0924
+ * Cycle steam valves to hold pressure in band while chambers sterilise.
+ */
+'use strict';
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+const el = {
+  chambers: document.getElementById('chambers'),
+  pressure: document.getElementById('pressure'),
+  clock: document.getElementById('clock'),
+  status: document.getElementById('status'),
+  legend: document.getElementById('legend'),
+  overlay: document.getElementById('overlay'),
+  oTitle: document.getElementById('overlay-title'),
+  oBody: document.getElementById('overlay-body'),
+  oBtn: document.getElementById('overlay-btn'),
+};
+
+const BAND = [58, 76];
+const BURST = 100;
+const STERILISE_TIME = 9; // seconds in band per chamber
+const ROUND_TIME = 150;
+const TOTAL_CHAMBERS = 3;
+
+const VALVES = [
+  { id: 'A', label: 'Forward bleed', flow: -30, open: false, angle: -Math.PI * 0.75 },
+  { id: 'B', label: 'Port bleed', flow: -16, open: false, angle: Math.PI * 0.75 },
+  { id: 'C', label: 'Trim feed', flow: -5, open: false, angle: Math.PI * 0.25 },
+  { id: 'D', label: 'Main feed', flow: 22, open: false, angle: -Math.PI * 0.25 },
+];
+
+let W = 900;
+let H = 500;
+
+const state = {
+  mode: 'ready', // ready | playing | won | lost
+  pressure: 45,
+  chambers: 0,
+  progress: 0,
+  time: 0,
+  clock: ROUND_TIME,
+  surgeClock: 7,
+  flash: 0,
+  shake: 0,
+  steam: [],
+  time0: 0,
+};
+
+/* ---------------------------------------------------------------- setup */
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = rect.width;
+  H = rect.height;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function rig() {
+  return { x: W / 2, y: H * 0.5 + 6, r: Math.min(W, H) * 0.27 };
+}
+
+function valvePos(v) {
+  const { x, y, r } = rig();
+  const rr = r + 74;
+  return { x: x + Math.cos(v.angle) * rr, y: y + Math.sin(v.angle) * rr * 0.78 };
+}
+
+function inBand() {
+  return state.pressure >= BAND[0] && state.pressure <= BAND[1];
+}
+
+function buildLegend() {
+  el.legend.innerHTML = VALVES.map(
+    (v) =>
+      '<span class="legend-item" id="leg-' + v.id + '">' +
+        '<span class="dot"></span>' +
+        '<b>' + v.id + '</b> ' + v.label +
+        ' <span class="flow">' + (v.flow > 0 ? '+' : '') + v.flow + '/s</span>' +
+      '</span>'
+  ).join('');
+}
+
+function syncLegend() {
+  VALVES.forEach((v) => {
+    const node = document.getElementById('leg-' + v.id);
+    if (node) node.classList.toggle('open', v.open);
+  });
+  el.chambers.textContent = state.chambers + ' / ' + TOTAL_CHAMBERS;
+  el.pressure.textContent = String(Math.round(state.pressure));
+  el.pressure.style.color = state.pressure > 88 ? 'var(--danger)' : inBand() ? 'var(--good)' : 'var(--ink)';
+  el.clock.textContent = Math.max(0, Math.ceil(state.clock)) + 's';
+}
+
+function setStatus(text) {
+  el.status.textContent = text;
+}
+
+function showOverlay(title, body, button) {
+  el.oTitle.textContent = title;
+  el.oBody.innerHTML = body;
+  el.oBtn.textContent = button;
+  el.overlay.classList.remove('hidden');
+}
+
+function resetGame() {
+  state.mode = 'playing';
+  state.pressure = 45;
+  state.chambers = 0;
+  state.progress = 0;
+  state.clock = ROUND_TIME;
+  state.surgeClock = 7;
+  state.flash = 0;
+  state.shake = 0;
+  state.steam.length = 0;
+  VALVES.forEach((v) => { v.open = false; });
+  el.overlay.classList.add('hidden');
+  syncLegend();
+  setStatus('Boiler lit. Open the main feed (D) to build pressure into the band.');
+}
+
+/* --------------------------------------------------------------- action */
+
+function toggleValve(v) {
+  if (state.mode !== 'playing') return;
+  v.open = !v.open;
+  syncLegend();
+  setStatus(v.label + ' ' + (v.open ? 'opened' : 'closed') + '.');
+}
+
+function completeChamber() {
+  state.chambers += 1;
+  state.progress = 0;
+  state.flash = 0.6;
+  syncLegend();
+
+  if (state.chambers >= TOTAL_CHAMBERS) {
+    state.mode = 'won';
+    showOverlay(
+      'Rig sterilised',
+      'All three sealed chambers held the band long enough.<br />Time left: <b>' +
+        Math.ceil(state.clock) + 's</b>.',
+      'Run it again'
+    );
+  } else {
+    setStatus('Chamber ' + state.chambers + ' sealed. Pressure dropping — rebuild for the next load.');
+  }
+}
+
+function fail(reason) {
+  state.mode = 'lost';
+  state.flash = 1;
+  showOverlay('Rig lost', reason, 'Try again');
+}
+
+/* --------------------------------------------------------------- update */
+
+function update(dt) {
+  state.time += dt;
+  state.flash = Math.max(0, state.flash - dt * 1.4);
+  state.shake = Math.max(0, state.shake - dt * 26);
+
+  // Steam puffs
+  if (Math.random() < 0.35) {
+    const openBleed = VALVES.filter((v) => v.open && v.flow < 0);
+    if (openBleed.length) {
+      const v = openBleed[Math.floor(Math.random() * openBleed.length)];
+      const p = valvePos(v);
+      state.steam.push({
+        x: p.x + (Math.random() - 0.5) * 12,
+        y: p.y,
+        vx: (Math.random() - 0.5) * 22,
+        vy: -26 - Math.random() * 40,
+        life: 1,
+        r: 3 + Math.random() * 4,
+      });
+    }
+  }
+  for (const s of state.steam) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    s.vy *= 0.99;
+    s.r += dt * 14;
+    s.life -= dt * 0.75;
+  }
+  state.steam = state.steam.filter((s) => s.life > 0);
+
+  if (state.mode !== 'playing') return;
+
+  state.clock -= dt;
+  if (state.clock <= 0) {
+    state.clock = 0;
+    fail('The boiler cooled before all three chambers sealed.<br />Sealed <b>' +
+      state.chambers + ' of ' + TOTAL_CHAMBERS + '</b>.');
+    return;
+  }
+
+  // Pressure model
+  let flow = 20;
+  for (const v of VALVES) if (v.open) flow += v.flow;
+  state.pressure += flow * dt;
+
+  // Steam surges
+  state.surgeClock -= dt;
+  if (state.surgeClock <= 0) {
+    state.surgeClock = 6 + Math.random() * 4;
+    const surge = 9 + Math.random() * 8;
+    state.pressure += surge;
+    state.shake = 8;
+    setStatus('Steam surge! +' + Math.round(surge) + ' pressure — open a bleed valve.');
+  }
+
+  state.pressure = Math.max(0, state.pressure);
+
+  if (state.pressure >= BURST) {
+    state.pressure = BURST;
+    fail('The shell burst at <b>' + BURST + '</b> psi.<br />Sealed <b>' +
+      state.chambers + ' of ' + TOTAL_CHAMBERS + '</b> chambers.');
+    return;
+  }
+
+  if (inBand()) {
+    state.progress += dt / STERILISE_TIME;
+    if (state.chambers === 0 && state.progress < 0.1) {
+      setStatus('Holding the band — chamber 1 sterilising.');
+    }
+    if (state.progress >= 1) completeChamber();
+  } else {
+    state.progress = Math.max(0, state.progress - dt * 0.14);
+    if (state.pressure > BAND[1]) {
+      setStatus('Over band. Open a bleed valve to vent steam.');
+    } else if (state.pressure < BAND[0]) {
+      setStatus('Under band. Open the main feed (D) to build pressure.');
+    }
+  }
+
+  syncLegend();
+}
+
+/* ----------------------------------------------------------------- draw */
+
+function drawGauge(cx, cy, r, value) {
+  const start = Math.PI * 0.75;
+  const end = Math.PI * 2.25;
+  const frac = Math.min(1, value / 100);
+  const angle = start + (end - start) * frac;
+
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(220, 174, 99, 0.16)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, start, end);
+  ctx.stroke();
+
+  // Band
+  ctx.strokeStyle = 'rgba(127, 214, 168, 0.5)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, start + (end - start) * (BAND[0] / 100), start + (end - start) * (BAND[1] / 100));
+  ctx.stroke();
+
+  const grad = ctx.createLinearGradient(cx - r, 0, cx + r, 0);
+  grad.addColorStop(0, '#7fd6a8');
+  grad.addColorStop(0.7, '#dcae63');
+  grad.addColorStop(1, '#ff7a5c');
+  ctx.strokeStyle = grad;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, start, angle);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#f3e9d8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(angle) * (r - 10), cy + Math.sin(angle) * (r - 10));
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(243, 233, 216, 0.9)';
+  ctx.font = '600 18px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(Math.round(value)), cx, cy + r * 0.55);
+  ctx.font = '10px "Segoe UI", system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(163, 146, 122, 0.9)';
+  ctx.fillText('PSI', cx, cy + r * 0.55 + 14);
+}
+
+function drawValve(v) {
+  const p = valvePos(v);
+  const { x: rx, y: ry, r } = rig();
+
+  // Pipe from tank to valve
+  ctx.strokeStyle = v.open ? 'rgba(127, 214, 168, 0.65)' : 'rgba(150, 110, 70, 0.55)';
+  ctx.lineWidth = 8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(rx + Math.cos(v.angle) * r * 0.96, ry + Math.sin(v.angle) * r * 0.96 * 0.96);
+  ctx.lineTo(p.x, p.y);
+  ctx.stroke();
+
+  // Valve body
+  ctx.fillStyle = v.open ? 'rgba(30, 58, 44, 0.95)' : 'rgba(38, 27, 17, 0.95)';
+  ctx.strokeStyle = v.open ? '#7fd6a8' : 'rgba(220, 174, 99, 0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Handle
+  const ha = v.open ? Math.PI / 2 : 0;
+  ctx.strokeStyle = v.open ? '#a9f0c8' : '#dcae63';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(p.x - Math.cos(ha) * 18, p.y - Math.sin(ha) * 18);
+  ctx.lineTo(p.x + Math.cos(ha) * 18, p.y + Math.sin(ha) * 18);
+  ctx.stroke();
+
+  // Label
+  ctx.fillStyle = 'rgba(243, 233, 216, 0.85)';
+  ctx.font = '600 12px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(v.id + ' · ' + (v.flow > 0 ? '+' : '') + v.flow, p.x, p.y + 43);
+}
+
+function draw() {
+  ctx.save();
+  if (state.shake > 0.3) {
+    ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+  }
+
+  // Hold
+  const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.7);
+  bg.addColorStop(0, '#2a1c12');
+  bg.addColorStop(0.6, '#1a110a');
+  bg.addColorStop(1, '#0c0805');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Deck planks
+  ctx.strokeStyle = 'rgba(220, 174, 99, 0.06)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 28) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+
+  const { x: cx, y: cy, r } = rig();
+
+  // Autoclave shell
+  const shell = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+  shell.addColorStop(0, '#d09a58');
+  shell.addColorStop(0.45, '#9a652f');
+  shell.addColorStop(1, '#5d3a19');
+  ctx.fillStyle = shell;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, r * 0.86, r, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220, 174, 99, 0.55)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Rivet bands
+  ctx.strokeStyle = 'rgba(60, 38, 16, 0.45)';
+  ctx.lineWidth = 2;
+  for (const f of [-0.4, 0, 0.4]) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + f * r, r * 0.86 * Math.sqrt(1 - f * f), r * 0.08, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Portholes / chambers
+  for (let i = 0; i < TOTAL_CHAMBERS; i++) {
+    const px = cx - r * 0.42 + i * r * 0.42;
+    const py = cy - r * 0.42;
+    const done = i < state.chambers;
+    const active = i === state.chambers;
+
+    ctx.fillStyle = done ? 'rgba(127, 214, 168, 0.85)' : 'rgba(24, 16, 9, 0.9)';
+    ctx.strokeStyle = done ? '#a9f0c8' : active ? '#dcae63' : 'rgba(220, 174, 99, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Progress arc on the active chamber
+    if (active && state.mode === 'playing') {
+      ctx.strokeStyle = '#7fd6a8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(px, py, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, state.progress));
+      ctx.stroke();
+    }
+  }
+
+  // Steam
+  for (const s of state.steam) {
+    ctx.globalAlpha = Math.max(0, s.life * 0.32);
+    ctx.fillStyle = '#cfe6ea';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Gauge
+  drawGauge(cx, cy + r * 0.14, r * 0.34, state.pressure);
+
+  // Valves
+  for (const v of VALVES) drawValve(v);
+
+  ctx.restore();
+
+  // Band flash
+  if (state.flash > 0) {
+    ctx.fillStyle = 'rgba(255, 220, 160, ' + state.flash * 0.2 + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+  if (state.pressure > 88 && state.mode === 'playing') {
+    ctx.fillStyle = 'rgba(255, 90, 60, ' + (0.06 + 0.06 * Math.sin(state.time * 9)) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+/* ----------------------------------------------------------------- loop */
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+/* ---------------------------------------------------------------- input */
+
+canvas.addEventListener('pointerdown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) / rect.width) * W;
+  const y = ((e.clientY - rect.top) / rect.height) * H;
+
+  let best = null;
+  let bestD = 40 * 40;
+  for (const v of VALVES) {
+    const p = valvePos(v);
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d < bestD) { bestD = d; best = v; }
+  }
+  if (best) toggleValve(best);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (state.mode !== 'playing') {
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault();
+      el.oBtn.click();
+    }
+    return;
+  }
+  const idx = { KeyA: 0, KeyB: 1, KeyC: 2, KeyD: 3 }[e.code];
+  if (idx !== undefined) {
+    e.preventDefault();
+    toggleValve(VALVES[idx]);
+  }
+});
+
+el.oBtn.addEventListener('click', resetGame);
+window.addEventListener('resize', resize);
+
+buildLegend();
+resize();
+syncLegend();
+requestAnimationFrame(frame);
