@@ -10,6 +10,8 @@ const el = {
   chambers: document.getElementById('chambers'),
   pressure: document.getElementById('pressure'),
   clock: document.getElementById('clock'),
+  score: document.getElementById('score'),
+  best: document.getElementById('best'),
   status: document.getElementById('status'),
   legend: document.getElementById('legend'),
   overlay: document.getElementById('overlay'),
@@ -18,11 +20,13 @@ const el = {
   oBtn: document.getElementById('overlay-btn'),
 };
 
-const BAND = [58, 76];
+let BAND = [58, 76];
+// Each sealed chamber narrows the band the next load must hold.
+const BANDS = [[58, 76], [60, 74], [62, 72], [64, 70], [66, 68]];
 const BURST = 100;
 const STERILISE_TIME = 9; // seconds in band per chamber
-const ROUND_TIME = 150;
-const TOTAL_CHAMBERS = 3;
+const ROUND_TIME = 170;
+const TOTAL_CHAMBERS = 5;
 
 const VALVES = [
   { id: 'A', label: 'Forward bleed', flow: -30, open: false, angle: -Math.PI * 0.75 },
@@ -42,11 +46,71 @@ const state = {
   time: 0,
   clock: ROUND_TIME,
   surgeClock: 7,
+  score: 0,
   flash: 0,
   shake: 0,
   steam: [],
   time0: 0,
 };
+
+/* ------------------------------------------------ persisted progression */
+
+const STORE_KEY = 'gamehub:g0924:v2';
+const prefs = (() => {
+  try {
+    return Object.assign({ best: 0, muted: false, plays: 0 }, JSON.parse(localStorage.getItem(STORE_KEY)) || {});
+  } catch (e) {
+    return { best: 0, muted: false, plays: 0 };
+  }
+})();
+
+function savePrefs() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch (e) { /* storage blocked */ }
+}
+
+function commitScore(score) {
+  prefs.plays += 1;
+  const record = score > prefs.best;
+  if (record) prefs.best = score;
+  savePrefs();
+  return record;
+}
+
+function ratingHtml(score) {
+  const stars = score >= 2200 ? 3 : score >= 1300 ? 2 : 1;
+  const label = stars === 3 ? 'Master of steam' : stars === 2 ? 'Steady hand on the valves' : 'Boiler lit';
+  return '<span class="rating">' + '★'.repeat(stars) + '☆'.repeat(3 - stars) + ' · ' + label + '</span><br />';
+}
+
+let audio = null;
+function tone(freq, dur, type, gain) {
+  if (prefs.muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const amp = audio.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(50, freq * 0.7), t + dur);
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.exponentialRampToValueAtTime(gain || 0.06, t + 0.012);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(amp).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  } catch (e) { /* audio unavailable */ }
+}
+
+const sfx = {
+  valve: () => tone(300, 0.08, 'square', 0.04),
+  seal: () => { tone(640, 0.16, 'sine', 0.06); setTimeout(() => tone(960, 0.2, 'sine', 0.05), 110); },
+  win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'sine', 0.06), i * 110)),
+  lose: () => [330, 262, 196].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'sawtooth', 0.06), i * 140)),
+};
+
+let paused = false;
 
 /* ---------------------------------------------------------------- setup */
 
@@ -94,6 +158,8 @@ function syncLegend() {
   el.pressure.textContent = String(Math.round(state.pressure));
   el.pressure.style.color = state.pressure > 88 ? 'var(--danger)' : inBand() ? 'var(--good)' : 'var(--ink)';
   el.clock.textContent = Math.max(0, Math.ceil(state.clock)) + 's';
+  if (el.score) el.score.textContent = String(state.score);
+  if (el.best) el.best.textContent = String(prefs.best);
 }
 
 function setStatus(text) {
@@ -114,6 +180,8 @@ function resetGame() {
   state.progress = 0;
   state.clock = ROUND_TIME;
   state.surgeClock = 7;
+  state.score = 0;
+  BAND = BANDS[0].slice();
   state.flash = 0;
   state.shake = 0;
   state.steam.length = 0;
@@ -128,33 +196,59 @@ function resetGame() {
 function toggleValve(v) {
   if (state.mode !== 'playing') return;
   v.open = !v.open;
+  sfx.valve();
   syncLegend();
   setStatus(v.label + ' ' + (v.open ? 'opened' : 'closed') + '.');
 }
 
 function completeChamber() {
+  const centre = (BAND[0] + BAND[1]) / 2;
+  const span = Math.max(1, (BAND[1] - BAND[0]) / 2);
+  const precision = Math.max(0, 1 - Math.abs(state.pressure - centre) / span);
+  const points = Math.round(140 + precision * 140);
+  state.score += points;
   state.chambers += 1;
   state.progress = 0;
   state.flash = 0.6;
+  sfx.seal();
   syncLegend();
 
   if (state.chambers >= TOTAL_CHAMBERS) {
+    const timeBonus = Math.round(state.clock * 3);
+    state.score += timeBonus;
+    const record = commitScore(state.score);
     state.mode = 'won';
+    sfx.win();
     showOverlay(
       'Rig sterilised',
-      'All three sealed chambers held the band long enough.<br />Time left: <b>' +
-        Math.ceil(state.clock) + 's</b>.',
+      ratingHtml(state.score) + 'All <b>' + TOTAL_CHAMBERS +
+        '</b> sealed chambers held the band long enough.<br />Time bonus <b>+' + timeBonus +
+        '</b> · score <b>' + state.score + '</b>.<br />' +
+        (record ? 'New personal best!' : 'Personal best <b>' + prefs.best + '</b>.'),
       'Run it again'
     );
-  } else {
-    setStatus('Chamber ' + state.chambers + ' sealed. Pressure dropping — rebuild for the next load.');
+    return;
   }
+
+  BAND = (BANDS[Math.min(state.chambers, BANDS.length - 1)] || BANDS[BANDS.length - 1]).slice();
+  setStatus(
+    'Chamber ' + state.chambers + ' sealed (+' + points + ' pts). Band narrows to ' +
+    BAND[0] + '–' + BAND[1] + ' psi — rebuild for the next load.'
+  );
+  syncLegend();
 }
 
 function fail(reason) {
   state.mode = 'lost';
   state.flash = 1;
-  showOverlay('Rig lost', reason, 'Try again');
+  const record = commitScore(state.score);
+  sfx.lose();
+  showOverlay(
+    'Rig lost',
+    reason + '<br />Score <b>' + state.score + '</b>.<br />' +
+      (record ? 'New personal best!' : 'Personal best <b>' + prefs.best + '</b>.'),
+    'Try again'
+  );
 }
 
 /* --------------------------------------------------------------- update */
@@ -433,8 +527,9 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  update(dt);
+  if (!paused) update(dt);
   draw();
+  if (paused) drawPausedFrame();
   requestAnimationFrame(frame);
 }
 
@@ -472,7 +567,6 @@ window.addEventListener('keydown', (e) => {
 
 el.oBtn.addEventListener('click', resetGame);
 window.addEventListener('resize', resize);
-
 buildLegend();
 resize();
 syncLegend();
