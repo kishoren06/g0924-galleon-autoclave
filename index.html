@@ -14,10 +14,16 @@
       <h1>Galleon Autoclave</h1>
       <span class="genre">Physics · Medium</span>
     </div>
+    <div class="hud-tools">
+      <button id="btn-pause" class="hud-btn" type="button" aria-pressed="false">Pause</button>
+      <button id="btn-mute" class="hud-btn" type="button" aria-pressed="true">Sound on</button>
+    </div>
     <div class="stats">
-      <div class="stat"><span class="label">Chambers</span><span id="chambers" class="value">0 / 3</span></div>
+      <div class="stat"><span class="label">Chambers</span><span id="chambers" class="value">0 / 5</span></div>
       <div class="stat"><span class="label">Pressure</span><span id="pressure" class="value">45</span></div>
-      <div class="stat"><span class="label">Time</span><span id="clock" class="value">150s</span></div>
+      <div class="stat"><span class="label">Time</span><span id="clock" class="value">170s</span></div>
+      <div class="stat"><span class="label">Score</span><span id="score" class="value">0</span></div>
+      <div class="stat best"><span class="label">Best</span><span id="best" class="value">0</span></div>
     </div>
   </header>
 
@@ -29,7 +35,8 @@
         <p id="overlay-body">
           Four steam valves wrap the rigging-ballast autoclave. Cycle them to hold
           pressure in the green band long enough to sterilise each sealed chamber.<br />
-          Too high and the shell bursts; too low and nothing sterilises.
+          Five chambers, and the band narrows after every seal. Too high and the shell
+          bursts; too low and nothing sterilises.
         </p>
         <button id="overlay-btn" type="button">Light the boiler</button>
       </div>
@@ -42,6 +49,7 @@
       <h2>Chamber load</h2>
       <p id="status">Boiler cold. Open the main feed to build pressure.</p>
     </div>
+    <p class="tip"><kbd>A</kbd>–<kbd>D</kbd> or click a valve · <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart</p>
   </footer>
 </div>
 <script src="game.js"></script>
