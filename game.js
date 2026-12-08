@@ -50,6 +50,9 @@ const state = {
   flash: 0,
   shake: 0,
   steam: [],
+  parts: [],
+  floats: [],
+  freeze: 0,
   time0: 0,
 };
 
@@ -185,6 +188,8 @@ function resetGame() {
   state.flash = 0;
   state.shake = 0;
   state.steam.length = 0;
+  state.parts = [];
+  state.floats = [];
   VALVES.forEach((v) => { v.open = false; });
   el.overlay.classList.add('hidden');
   syncLegend();
@@ -207,6 +212,10 @@ function completeChamber() {
   const precision = Math.max(0, 1 - Math.abs(state.pressure - centre) / span);
   const points = Math.round(140 + precision * 140);
   state.score += points;
+  state.shake = 10;
+  state.freeze = 0.06;
+  burst(W / 2, H / 2, '#7fd6a8', 16, 220);
+  state.floats.push({ x: W / 2, y: H / 2 - 30, text: '+' + points, life: 0.9, max: 0.9, color: '#7fd6a8', vy: -60 });
   state.chambers += 1;
   state.progress = 0;
   state.flash = 0.6;
@@ -216,6 +225,10 @@ function completeChamber() {
   if (state.chambers >= TOTAL_CHAMBERS) {
     const timeBonus = Math.round(state.clock * 3);
     state.score += timeBonus;
+    state.shake = 14;
+    state.freeze = 0.1;
+    burst(W / 2, H / 2, '#7fd6a8', 26, 260);
+    state.floats.push({ x: W / 2, y: H / 2 - 30, text: '+bonus ' + timeBonus, life: 1.0, max: 1.0, color: '#7fd6a8', vy: -60 });
     const record = commitScore(state.score);
     state.mode = 'won';
     sfx.win();
@@ -243,6 +256,9 @@ function fail(reason) {
   state.flash = 1;
   const record = commitScore(state.score);
   sfx.lose();
+  state.shake = 16;
+  state.freeze = 0.12;
+  burst(W / 2, H / 2, '#ff6b6b', 22, 240);
   showOverlay(
     'Rig lost',
     reason + '<br />Score <b>' + state.score + '</b>.<br />' +
@@ -254,9 +270,14 @@ function fail(reason) {
 /* --------------------------------------------------------------- update */
 
 function update(dt) {
+  if (state.freeze > 0) { state.freeze = Math.max(0, state.freeze - dt); return; }
   state.time += dt;
   state.flash = Math.max(0, state.flash - dt * 1.4);
   state.shake = Math.max(0, state.shake - dt * 26);
+  for (const p of state.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 380 * dt; p.life -= dt; }
+  state.parts = state.parts.filter((p) => p.life > 0);
+  for (const f of state.floats) { f.y += f.vy * dt; f.vy += 40 * dt; f.life -= dt; }
+  state.floats = state.floats.filter((f) => f.life > 0);
 
   // Steam puffs
   if (Math.random() < 0.35) {
@@ -419,6 +440,14 @@ function drawValve(v) {
   ctx.fillText(v.id + ' · ' + (v.flow > 0 ? '+' : '') + v.flow, p.x, p.y + 43);
 }
 
+function burst(x, y, color, n, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = speed * (0.4 + Math.random() * 0.6);
+    state.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, size: 1.5 + Math.random() * 2.5, color, life: 0.5 + Math.random() * 0.3, max: 0.8 });
+  }
+}
+
 function draw() {
   ctx.save();
   if (state.shake > 0.3) {
@@ -507,6 +536,24 @@ function draw() {
 
   // Valves
   for (const v of VALVES) drawValve(v);
+
+  for (const p of state.parts) {
+    ctx.globalAlpha = Math.max(0, p.life / p.max);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  for (const f of state.floats) {
+    const a = Math.max(0, f.life / f.max);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = f.color;
+    ctx.font = '700 18px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
 
   ctx.restore();
 
@@ -631,3 +678,33 @@ window.addEventListener('keydown', (e) => {
 });
 
 paintControls();
+
+/* ---------------------------------------------------- Tier 1: pause on blur */
+document.addEventListener('visibilitychange', () => { if (document.hidden && typeof paused !== 'undefined' && !paused && typeof togglePause === 'function') togglePause(); });
+window.addEventListener('blur', () => { if (typeof paused !== 'undefined' && !paused && typeof togglePause === 'function') togglePause(); });
+
+/* ---------------------------------------------------- Tier 1: touch controls wiring */
+(function wireTouchControls() {
+  const buttons = document.querySelectorAll('.touch-controls button[data-code]');
+  if (!buttons.length) return;
+  buttons.forEach((btn) => {
+    const code = btn.getAttribute('data-code');
+    const key = code === 'Space' ? ' ' : code.replace('Digit', '');
+    const fire = (type) => {
+      const ev = new KeyboardEvent(type, { code, key, bubbles: true });
+      window.dispatchEvent(ev);
+      if (type === 'keydown' && ['Space'].includes(code)) {
+        // also click primary overlay button if present
+        const ob = document.getElementById('overlay-btn');
+        if (ob && !ob.disabled) ob.click();
+      }
+    };
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); fire('keydown'); btn.classList.add('is-on'); }, { passive: false });
+    btn.addEventListener('touchend', (e) => { e.preventDefault(); fire('keyup'); btn.classList.remove('is-on'); }, { passive: false });
+    btn.addEventListener('touchcancel', () => { fire('keyup'); btn.classList.remove('is-on'); });
+    // mouse fallback for testing
+    btn.addEventListener('mousedown', (e) => { e.preventDefault(); fire('keydown'); });
+    btn.addEventListener('mouseup', () => fire('keyup'));
+    btn.addEventListener('mouseleave', () => fire('keyup'));
+  });
+})();

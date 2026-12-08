@@ -130,3 +130,9 @@ button:hover { filter: brightness(1.06); }
   .hud-tools { order: 3; }
   .stats { width: 100%; justify-content: space-between; gap: 12px; }
 }
+
+/* Tier 1: touch controls */
+canvas { touch-action: none; }
+.touch-controls { display: none; gap: 8px; justify-content: center; padding: 8px; flex-wrap: wrap; }
+.touch-controls button { min-width: 48px; min-height: 48px; font-size: 20px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; user-select: none; -webkit-user-select: none; }
+@media (pointer: coarse) { .touch-controls { display: flex; } }
