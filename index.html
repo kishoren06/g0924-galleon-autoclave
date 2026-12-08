@@ -23,6 +23,7 @@
     <div class="hud-tools">
       <button id="btn-pause" class="hud-btn" type="button" aria-pressed="false">Pause</button>
       <button id="btn-mute" class="hud-btn" type="button" aria-pressed="true">Sound on</button>
+      <button id="btn-settings" class="hud-btn" type="button" aria-haspopup="dialog">Settings</button>
     </div>
     <div class="stats">
       <div class="stat"><span class="label">Chambers</span><span id="chambers" class="value">0 / 5</span></div>
@@ -58,6 +59,16 @@
     <p class="tip"><kbd>A</kbd>–<kbd>D</kbd> or click a valve · <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart</p>
   </footer>
 </div>
+<div id="settings" class="settings-panel hidden" role="dialog" aria-modal="true" aria-label="Settings">
+  <div class="settings-card">
+    <h2>Settings</h2>
+    <label class="settings-row"><input type="checkbox" id="opt-motion" /> Reduce motion</label>
+    <p class="settings-note">Disables screen shake for comfort.</p>
+    <button id="opt-reset" class="settings-btn" type="button">Reset best score</button>
+    <button id="opt-close" class="settings-btn primary" type="button">Close</button>
+  </div>
+</div>
 <script src="game.js"></script>
+<script src="meta.js"></script>
 </body>
 </html>

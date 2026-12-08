@@ -450,7 +450,7 @@ function burst(x, y, color, n, speed) {
 
 function draw() {
   ctx.save();
-  if (state.shake > 0.3) {
+  if (!prefs.reducedMotion && state.shake > 0.3) {
     ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
   }
 
@@ -706,5 +706,47 @@ window.addEventListener('blur', () => { if (typeof paused !== 'undefined' && !pa
     btn.addEventListener('mousedown', (e) => { e.preventDefault(); fire('keydown'); });
     btn.addEventListener('mouseup', () => fire('keyup'));
     btn.addEventListener('mouseleave', () => fire('keyup'));
+  });
+})();
+
+/* ---------------------------------------------------- Tier 2: settings & accessibility */
+(function initSettings() {
+  const panel = document.getElementById('settings');
+  const openBtn = document.getElementById('btn-settings');
+  if (!panel || !openBtn) return;
+  const motion = document.getElementById('opt-motion');
+  const resetBtn = document.getElementById('opt-reset');
+  const closeBtn = document.getElementById('opt-close');
+  const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+  if (typeof prefs !== 'undefined' && prefs.reducedMotion === undefined) {
+    prefs.reducedMotion = !!(mq && mq.matches);
+    try { savePrefs(); } catch (e) { /* storage blocked */ }
+  }
+  if (motion) motion.checked = !!(typeof prefs !== 'undefined' && prefs.reducedMotion);
+
+  let wasPlaying = false;
+  openBtn.addEventListener('click', () => {
+    wasPlaying = (typeof paused !== 'undefined' && !paused && typeof togglePause === 'function');
+    if (wasPlaying) togglePause();
+    panel.classList.remove('hidden');
+  });
+  if (closeBtn) closeBtn.addEventListener('click', () => {
+    panel.classList.add('hidden');
+    if (wasPlaying && typeof paused !== 'undefined' && paused && typeof togglePause === 'function') togglePause();
+    wasPlaying = false;
+  });
+  if (motion) motion.addEventListener('change', () => {
+    prefs.reducedMotion = motion.checked;
+    try { savePrefs(); } catch (e) { /* storage blocked */ }
+  });
+  if (resetBtn) resetBtn.addEventListener('click', () => {
+    prefs.best = 0;
+    try { savePrefs(); } catch (e) { /* storage blocked */ }
+    const b = document.getElementById('best');
+    if (b) b.textContent = '0';
+    if (typeof syncHud === 'function') { try { syncHud(); } catch (e) { /* noop */ } }
+    resetBtn.textContent = 'Best reset';
+    setTimeout(() => { resetBtn.textContent = 'Reset best score'; }, 1200);
   });
 })();
